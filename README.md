@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 An AI proofreading tool that helps users quickly find errors in documents and compile them into Excel.
 
-The tool is built for **Chinese-language documents**, so the proofreading rules, the prompts and the interface are in Chinese.
+The tool is built for **Chinese-language documents**, so the proofreading rules, the prompts and the AI's findings are in Chinese. The interface is in English by default and can be switched to Chinese from the sidebar.
 
 ## Features
 

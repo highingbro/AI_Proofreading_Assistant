@@ -7,6 +7,7 @@ app.py 的追问UI用 streamlit.testing.v1.AppTest 做冒烟，同样打桩掉�
 
 import json
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -277,3 +278,49 @@ def test_app_followup_expander_calls_answer_followup(tmp_path, monkeypatch, db_p
 
         assert not at.exception
         mock_answer.assert_called_once_with(101, "为什么建议这么改？")
+
+
+@contextmanager
+def _proofread_one_issue_app(tmp_path, monkeypatch, db_path, lang):
+    """跑完一次（打桩的）标准校对、停在有一张问题卡的结果页，产出 (at, mock_answer)。"""
+    monkeypatch.setattr(config, "DB_PATH", db_path)
+    monkeypatch.setattr(config, "UI_DEFAULT_LANG", lang)
+    monkeypatch.setattr(config, "UPLOADS_DIR", tmp_path)
+    from streamlit.testing.v1 import AppTest
+
+    fake_result = ClassifiedResult(
+        issues=[
+            _classified_issue(
+                block_index=0, original_text="示例问题", layer=config.LAYER_CONFIRMED, priority=config.PRIORITY_MEDIUM
+            )
+        ],
+        stats={"total_issues": 1, "count_confirmed": 1},
+    )
+    with patch("core.workflow.run_standard_proofread", return_value=(fake_result, MagicMock(spec=ParsedDocument))), \
+         patch("core.workflow.persist_result", return_value=(1, [101])), \
+         patch("core.followup.get_followup_history", return_value=[]), \
+         patch("core.followup.answer_followup", return_value="answer") as mock_answer:
+        at = AppTest.from_file(str(Path(__file__).resolve().parent.parent / "app.py"))
+        at.session_state["task_id"] = _enter_task(db_path)
+        at.run()
+        at.file_uploader[0].upload("test.pdf", b"dummy pdf bytes", "application/pdf").run()
+        next(b for b in at.button if b.label in ("开始校对", "Start proofreading")).click().run()
+        assert not at.exception
+        yield at, mock_answer
+
+
+def test_app_explain_in_english_sends_preset_question(tmp_path, monkeypatch, db_path):
+    """英文界面下点"Explain in English"不用打字，走同一条追问流程发出固定的英文问题。"""
+    from ui.cards import _EXPLAIN_IN_ENGLISH_QUESTION
+
+    with _proofread_one_issue_app(tmp_path, monkeypatch, db_path, "en") as (at, mock_answer):
+        next(b for b in at.button if b.key == "followup_explain_101").click().run()
+
+        assert not at.exception
+        mock_answer.assert_called_once_with(101, _EXPLAIN_IN_ENGLISH_QUESTION)
+
+
+def test_app_explain_in_english_hidden_in_chinese_ui(tmp_path, monkeypatch, db_path):
+    with _proofread_one_issue_app(tmp_path, monkeypatch, db_path, "zh") as (at, _):
+        assert any(b.key == "followup_submit_101" for b in at.button)
+        assert not any(b.key == "followup_explain_101" for b in at.button)

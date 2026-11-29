@@ -13,6 +13,7 @@ import streamlit as st
 
 import config
 from core import feedback_rules
+from ui.i18n import t
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ def regenerate_rules_after_export() -> None:
     场景。失败只记日志，不影响导出这个主操作，也可随时去反馈页手动"重新生成规则"。
     """
     try:
-        with st.spinner("正在根据本轮反馈更新规避规则…"):
+        with st.spinner(t("正在根据本轮反馈更新规避规则…")):
             feedback_rules.regenerate_rejection_rules()
     except Exception:
         logger.exception("反馈规则重新生成失败")

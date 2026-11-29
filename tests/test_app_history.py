@@ -182,7 +182,8 @@ def test_history_page_export_button_calls_exporter(db_path, monkeypatch, tmp_pat
         export_button.click().run()
 
         assert not at.exception
-        mock_export.assert_called_once_with(record_id)
+        mock_export.assert_called_once()
+        assert mock_export.call_args.args == (record_id,)
         assert len(at.success) >= 1
         # 历史记录页的导出不触发规则重算（那不是刚审完一批新反馈的场景，
         # actions.regenerate_rules_after_export 只挂在标准校对页的导出后）

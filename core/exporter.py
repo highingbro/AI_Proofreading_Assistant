@@ -65,6 +65,7 @@ test_export_record_with_no_accepted_issues_generates_header_only_file。
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -105,11 +106,27 @@ def _prune_exports_dir() -> None:
         stale.unlink(missing_ok=True)
 
 
-def export_issues_to_excel(record_id: int, db_path=None) -> Path:
+def _same(text):
+    return text
+
+
+def export_issues_to_excel(
+    record_id: int,
+    db_path=None,
+    *,
+    label: Callable = _same,
+    location: Callable = _same,
+) -> Path:
     """将指定流程记录下已采纳的问题导出为 Excel 文件，回填 result_path，返回文件路径。
 
     只导出状态为"已采纳"的问题：真实使用中发现，每次都是先在界面上只勾选采纳、
     其余（待处理/已拒绝）导出后手动从Excel里删掉，导出时直接过滤更省事。
+
+    label/location 是界面语言的显示换算，由 ui/ 传入当前语言的 `i18n.label_func()` /
+    `i18n.location`（本层不认识界面语言）。只换表头、工作表名、文件名和固定取值
+    （问题类型/优先级/分层/状态/位置）的显示；原文、建议这些 LLM 现写的内容与批注原样导出，
+    边界同 ui/i18n.py 模块 docstring。问题类型是十个检查维度之一，查得到表就换，LLM 自拟
+    的类型名查不到则原样。不传时即中文原样。
     """
     records = get_records(db_path=db_path)
     record = next((r for r in records if r["record_id"] == record_id), None)
@@ -120,9 +137,9 @@ def export_issues_to_excel(record_id: int, db_path=None) -> Path:
 
     wb = Workbook()
     ws = wb.active
-    ws.title = "校对清单"
+    ws.title = label("校对清单")
 
-    ws.append(_HEADER)
+    ws.append(tuple(label(h) for h in _HEADER))
     for cell in ws[1]:
         cell.font = Font(bold=True)
         cell.fill = _HEADER_FILL
@@ -131,13 +148,13 @@ def export_issues_to_excel(record_id: int, db_path=None) -> Path:
     for row in issues:
         ws.append(
             (
-                row["page_location"] or "未定位",
+                location(row["page_location"]) or label("未定位"),
                 row["original_text"],
-                row["issue_type"],
-                row["priority"],
-                row["layer"],
+                label(row["issue_type"]),
+                label(row["priority"]),
+                label(row["layer"]),
                 row["suggestion"],
-                row["status"],
+                label(row["status"]),
                 row["note"] or "",
             )
         )
@@ -163,8 +180,8 @@ def export_issues_to_excel(record_id: int, db_path=None) -> Path:
             cell.alignment = wrap
 
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    doc_name = _sanitize_filename(record["doc_name"] or "未命名文档")
-    filename = f"{timestamp}_{doc_name}_校对清单.xlsx"
+    doc_name = _sanitize_filename(record["doc_name"] or label("未命名文档"))
+    filename = f"{timestamp}_{doc_name}_{_sanitize_filename(label('校对清单'))}.xlsx"
     path = config.EXPORTS_DIR / filename
     wb.save(path)
     _prune_exports_dir()  # 保留刚生成的这份（按修改时间它最新），只清更早的

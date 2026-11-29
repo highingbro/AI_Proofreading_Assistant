@@ -17,6 +17,7 @@ from core import exporter, workflow
 from core.parser import NoTextLayerError, UnsupportedFormatError
 from db.models import get_issues
 from ui import actions, cards
+from ui.i18n import label_func, location, t
 
 logger = logging.getLogger(__name__)
 
@@ -27,15 +28,17 @@ def _reset_compare_session_state():
 
 
 def render_document_comparison():
-    st.header("原稿比对")
+    st.header(t("原稿比对"))
 
     if "compare_record_id" not in st.session_state:
         _reset_compare_session_state()
 
     col_orig, col_fmt = st.columns(2)
-    original_file = col_orig.file_uploader("上传原稿（Word）", type=["docx"], key="compare_original_uploader")
+    original_file = col_orig.file_uploader(
+        t("上传原稿（Word）"), type=["docx"], key="compare_original_uploader"
+    )
     formatted_file = col_fmt.file_uploader(
-        "上传排版稿（PDF / Word）", type=["pdf", "docx"], key="compare_formatted_uploader"
+        t("上传排版稿（PDF / Word）"), type=["pdf", "docx"], key="compare_formatted_uploader"
     )
 
     # 跟标准校对流同一个理由：st.file_uploader 页面切走再切回来会变回 None，不代表
@@ -48,9 +51,9 @@ def render_document_comparison():
 
     if st.session_state["compare_record_id"] is None:
         if original_file is None or formatted_file is None:
-            st.info("请分别上传原稿和排版稿。")
+            st.info(t("请分别上传原稿和排版稿。"))
             return
-        if st.button("开始比对"):
+        if st.button(t("开始比对")):
             timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
             original_path = config.UPLOADS_DIR / f"{timestamp}_原稿_{original_file.name}"
             formatted_path = config.UPLOADS_DIR / f"{timestamp}_排版稿_{formatted_file.name}"
@@ -59,17 +62,17 @@ def render_document_comparison():
             actions.prune_uploads_dir(config.UPLOADS_DIR)
 
             try:
-                with st.spinner("正在比对，请稍候…"):
+                with st.spinner(t("正在比对，请稍候…")):
                     diffs, formatted_parsed = workflow.run_document_comparison(
                         str(original_path), str(formatted_path)
                     )
             except (UnsupportedFormatError, NoTextLayerError) as exc:
                 logger.warning("原稿比对文档解析失败: %s", exc)
-                st.error(f"文档解析失败：{exc}")
+                st.error(t("文档解析失败：{error}", error=exc))
                 return
             except Exception as exc:  # noqa: BLE001 兜底，避免未预期异常打崩页面
                 logger.exception("原稿比对过程中发生未预期错误")
-                st.error(f"比对过程中发生未预期错误：{exc}")
+                st.error(t("比对过程中发生未预期错误：{error}", error=exc))
                 return
 
             # 比对结果不涉及逐块LLM调用（core.comparer 是纯本地diff计算），重算成本
@@ -85,7 +88,7 @@ def render_document_comparison():
                 )
             except Exception as exc:  # noqa: BLE001 兜底：写库失败不能崩页面
                 logger.exception("原稿比对结果落库失败")
-                st.error(f"比对已完成，但保存到数据库失败：{exc}，请重试。")
+                st.error(t("比对已完成，但保存到数据库失败：{error}，请重试。", error=exc))
                 return
 
             st.session_state["compare_record_id"] = record_id
@@ -95,14 +98,14 @@ def render_document_comparison():
     record_id = st.session_state["compare_record_id"]
     rows = get_issues(record_id)
 
-    st.caption(f"共发现 {len(rows)} 处实质性内容改动（排版调整不计入，已自动过滤）。")
+    st.caption(t("共发现 {n} 处实质性内容改动（排版调整不计入，已自动过滤）。", n=len(rows)))
 
     # 结果还在时上面那个"开始比对"不再渲染，这里必须给一条退回上传状态的路——切走页面
     # 再回来两个 uploader 因浏览器安全限制变回 None（见上方说明），换文件的哈希判定不
     # 触发，不给这个按钮就停在"结果还在、却没有任何办法发起下一次"的死角里。
     # 不做标准校对页那种"重跑同一份"的按钮：比对是纯本地确定性计算，同一对文件再跑
     # 必然得到同样的结果，比对完这一对就是换下一对。
-    if st.button("开始比对", key="new_comparison"):
+    if st.button(t("开始比对"), key="new_comparison"):
         _reset_compare_session_state()
         st.rerun()
 
@@ -116,20 +119,22 @@ def render_document_comparison():
             st.session_state[note_key] = row["note"] or ""
 
     if not rows:
-        st.success("未发现排版稿与原稿之间的实质性内容改动。")
+        st.success(t("未发现排版稿与原稿之间的实质性内容改动。"))
     cards.render_issue_cards([(cards.row_to_issue_view(row), row["issue_id"]) for row in rows], record_id)
 
     st.divider()
-    if st.button("导出Excel", key=f"compare_export_{record_id}"):
+    if st.button(t("导出Excel"), key=f"compare_export_{record_id}"):
         try:
-            export_path = exporter.export_issues_to_excel(record_id)
+            export_path = exporter.export_issues_to_excel(
+                record_id, label=label_func(), location=location
+            )
         except Exception as exc:  # noqa: BLE001 兜底，避免导出异常打崩页面
             logger.exception("Excel导出失败")
-            st.error(f"导出失败：{exc}")
+            st.error(t("导出失败：{error}", error=exc))
         else:
-            st.success(f"已导出：{export_path}")
+            st.success(t("已导出：{path}", path=export_path))
             st.download_button(
-                "下载Excel文件",
+                t("下载Excel文件"),
                 data=export_path.read_bytes(),
                 file_name=export_path.name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

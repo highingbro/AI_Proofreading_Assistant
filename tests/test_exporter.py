@@ -161,6 +161,37 @@ def test_export_creates_workbook_with_header_and_ordered_rows(db_path, tmp_path,
         assert row[1] == spec["original_text"]  # 顺序须与 issue_id(插入顺序)一致
 
 
+def test_export_in_english_translates_frame_but_keeps_content(db_path, tmp_path, monkeypatch):
+    """英文界面导出：表头、工作表名、文件名、问题类型/优先级/分层/状态/位置换成英文；
+    原文、建议（LLM 现写的内容）与批注原样保留中文。"""
+    from ui import i18n
+
+    monkeypatch.setattr(config, "EXPORTS_DIR", tmp_path)
+    monkeypatch.setattr(i18n, "current_lang", lambda: "en")
+    record_id, issue_specs, _ = _build_record_with_issues(db_path)
+
+    path = export_issues_to_excel(
+        record_id, db_path=db_path, label=i18n.label_func(), location=i18n.location
+    )
+
+    assert path.name.endswith("_测试文档.pdf_Proofreading checklist.xlsx")
+    ws = load_workbook(path).active
+    assert ws.title == "Proofreading checklist"
+    assert tuple(cell.value for cell in ws[1]) == (
+        "Page / location", "Original", "Issue type", "Priority", "Layer", "Suggestion", "Status", "Note",
+    )
+    rows = list(ws.iter_rows(min_row=2, values_only=True))
+    first = rows[0]
+    assert first == (
+        "p. 1", "确定性问题原文", "Typos & spelling", "Medium", "Error", "改为正确写法", "Accepted", None,
+    )
+    high = rows[4]
+    assert (high[3], high[7]) == ("High", "已核实，确实需要修改")
+    assert rows[5][0] == "Unlocated"
+    # 不在十个检查维度里的类型名（如"表达润色"）查不到表，原样保留
+    assert rows[3][2] == "表达润色"
+
+
 def test_export_page_location_none_shows_unlocated(db_path, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "EXPORTS_DIR", tmp_path)
     record_id, issue_specs, _ = _build_record_with_issues(db_path)
@@ -429,7 +460,8 @@ def test_app_export_button_downloads_file(tmp_path, monkeypatch, db_path):
         # AppTest（当前版本）不支持 st.download_button 元素访问（无 at.download_button
         # 属性），退化为"不崩溃 + 导出函数被正确调用一次 + 成功提示展示"这条较弱断言。
         assert not at.exception
-        mock_export.assert_called_once_with(1)
+        mock_export.assert_called_once()
+        assert mock_export.call_args.args == (1,)
         assert len(at.success) >= 1
 
 

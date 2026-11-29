@@ -18,6 +18,7 @@ from core.llm_client import LLMCallError
 from core.parser import NoTextLayerError, UnsupportedFormatError
 from core.proofreader import LLMResponseError
 from ui import actions, cards
+from ui.i18n import label, label_func, location, remembered_choice, t
 
 logger = logging.getLogger(__name__)
 
@@ -57,28 +58,28 @@ def _execute_proofread(uploaded_file, mode: str) -> bool:
 
     def _on_progress(current, total):
         progress_bar.progress(current / total if total else 1.0)
-        status_text.text(f"已完成 {current}/{total} 块（所有块并发校对中）…")
+        status_text.text(t("已完成 {current}/{total} 块（所有块并发校对中）…", current=current, total=total))
 
     try:
-        with st.spinner("正在校对，请稍候…"):
+        with st.spinner(t("正在校对，请稍候…")):
             result, parsed = workflow.run_standard_proofread(
                 str(save_path), progress_callback=_on_progress, mode=mode
             )
     except (UnsupportedFormatError, NoTextLayerError) as exc:
         logger.warning("文档解析失败: %s", exc)
-        st.error(f"文档解析失败：{exc}")
+        st.error(t("文档解析失败：{error}", error=exc))
         return False
     except LLMCallError as exc:
         logger.error("LLM调用失败: %s", exc)
-        st.error(f"LLM调用失败（请检查 DASHSCOPE_API_KEY 等配置）：{exc}")
+        st.error(t("LLM调用失败（请检查 DASHSCOPE_API_KEY 等配置）：{error}", error=exc))
         return False
     except LLMResponseError as exc:
         logger.error("LLM输出解析失败: %s", exc)
-        st.error(f"LLM输出解析失败：{exc}")
+        st.error(t("LLM输出解析失败：{error}", error=exc))
         return False
     except Exception as exc:  # noqa: BLE001 兜底，避免未预期异常打崩页面
         logger.exception("校对过程中发生未预期错误")
-        st.error(f"校对过程中发生未预期错误：{exc}")
+        st.error(t("校对过程中发生未预期错误：{error}", error=exc))
         return False
 
     st.session_state["pending_result"] = result
@@ -111,7 +112,7 @@ def _try_persist_pending() -> bool:
         )
     except Exception as exc:  # noqa: BLE001 兜底：写库失败不能让已算出的结果跟着丢
         logger.exception("校对结果落库失败")
-        st.error(f"校对已完成，但保存到数据库失败：{exc}。结果未丢失，可以重试保存。")
+        st.error(t("校对已完成，但保存到数据库失败：{error}。结果未丢失，可以重试保存。", error=exc))
         return False
 
     st.session_state["classified_result"] = result
@@ -130,7 +131,7 @@ def _try_persist_pending() -> bool:
 
 
 def render_standard_proofread():
-    st.header("标准校对")
+    st.header(t("标准校对"))
 
     # 用标准校对专属的 classified_result 当"是否初始化过"的哨兵，不能用 issue_status——
     # 后者是历史记录页/原稿比对页共用的 key（它们会 setdefault 建起来），先逛那两个页面
@@ -141,10 +142,19 @@ def render_standard_proofread():
         st.session_state["file_id"] = None
 
     # 模式选择放在上传控件之前、且不依赖是否已选文件——用户应该能在上传前就定好
-    # 用哪种模式，而不是必须先选文件才看得到/能调整这个选项。
-    mode = st.radio("校对模式", config.PROOFREAD_MODES, horizontal=True)
+    # 用哪种模式，而不是必须先选文件才看得到/能调整这个选项。切换界面语言时选好的模式和
+    # 已选文件都不能被重置（见 ui/i18n.py 模块 docstring）。
+    mode = remembered_choice(
+        st.radio,
+        t("校对模式"),
+        config.PROOFREAD_MODES,
+        key="proofread_mode",
+        horizontal=True,
+    )
 
-    uploaded_file = st.file_uploader("上传文件（PDF / Word）", type=["pdf", "docx"])
+    uploaded_file = st.file_uploader(
+        t("上传文件（PDF / Word）"), type=["pdf", "docx"], key="standard_uploader"
+    )
 
     # 注意：st.file_uploader 在页面切走再切回来后，浏览器出于安全限制无法恢复
     # 之前选中的文件，uploaded_file 会变回 None——这不代表用户想清空已校对结果，
@@ -161,16 +171,18 @@ def render_standard_proofread():
             # 校对已经跑完（花了真实API额度），但上次尝试保存到数据库失败——结果
             # 还在内存里，不需要重新校对，只需要重试保存这一步。
             st.warning(
-                f"「{st.session_state.get('pending_doc_name')}」已完成校对，"
-                "但保存到数据库失败，结果仍保留在内存中，未丢失。"
+                t(
+                    "「{name}」已完成校对，但保存到数据库失败，结果仍保留在内存中，未丢失。",
+                    name=st.session_state.get("pending_doc_name"),
+                )
             )
-            if st.button("重试保存"):
+            if st.button(t("重试保存")):
                 if _try_persist_pending():
                     st.rerun()
             return
         if uploaded_file is None:
             return
-        if st.button("开始校对"):
+        if st.button(t("开始校对")):
             if _execute_proofread(uploaded_file, mode):
                 st.rerun()
         return
@@ -183,7 +195,7 @@ def render_standard_proofread():
         st.session_state.get("result_doc_name"), st.session_state.get("mode")
     )
 
-    if st.button("重新校对本文件", key="rerun_proofread"):
+    if st.button(t("重新校对本文件"), key="rerun_proofread"):
         if uploaded_file is not None:
             # 文件对象还在（没离开过页面），直接原地重新执行一遍，不需要用户再点一次
             # "开始校对"、更不需要重新上传。
@@ -192,7 +204,7 @@ def render_standard_proofread():
         else:
             # uploaded_file 因切页丢失（浏览器安全限制，见上方说明），没有文件字节可用，
             # 没法直接重跑，只能清空缓存结果、退回等待重新上传的状态。
-            st.warning("页面切换后文件已从浏览器丢失，请重新上传该文件后点击「开始校对」。")
+            st.warning(t("页面切换后文件已从浏览器丢失，请重新上传该文件后点击「开始校对」。"))
             _reset_session_state()
             st.rerun()
 
@@ -205,22 +217,26 @@ def render_standard_proofread():
             for issue, issue_id in zip(result.issues, issue_ids)
             if issue.layer == layer
         ]
-        with st.expander(f"{layer}（{len(layer_issues)}条）", expanded=bool(layer_issues)):
+        with st.expander(
+            t("{layer}（{n}条）", layer=label(layer), n=len(layer_issues)), expanded=bool(layer_issues)
+        ):
             if not layer_issues:
-                st.caption("无")
+                st.caption(t("无"))
             cards.render_issue_cards(layer_issues, record_id)
 
     st.divider()
-    if st.button("导出Excel"):
+    if st.button(t("导出Excel")):
         try:
-            export_path = exporter.export_issues_to_excel(record_id)
+            export_path = exporter.export_issues_to_excel(
+                record_id, label=label_func(), location=location
+            )
         except Exception as exc:  # noqa: BLE001 兜底，避免导出异常打崩页面
             logger.exception("Excel导出失败")
-            st.error(f"导出失败：{exc}")
+            st.error(t("导出失败：{error}", error=exc))
         else:
-            st.success(f"已导出：{export_path}")
+            st.success(t("已导出：{path}", path=export_path))
             st.download_button(
-                "下载Excel文件",
+                t("下载Excel文件"),
                 data=export_path.read_bytes(),
                 file_name=export_path.name,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

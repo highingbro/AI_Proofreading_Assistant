@@ -22,16 +22,18 @@ core/
   followup.py       对话追问——设计决策见文件顶部 docstring
   feedback.py       人工反馈原始记录——记录/撤销issue被拒绝的反馈，薄封装，设计决策见文件顶部 docstring
   feedback_rules.py 反馈语义总结——把历史拒绝记录交给LLM总结成规则注入校对提示词，设计决策见文件顶部 docstring
+  translation.py    反馈规则/拒绝记录的英文显示译文——LLM补译后缓存进 *_en 列，只供英文界面显示，中文原列仍是唯一真值，见文件顶部 docstring
   comparer.py       原稿比对——归一化+全文档文本流+句子级diff，设计决策见文件顶部 docstring
 
 db/
   database.py       SQLite连接与建表（tasks、records、issues、feedback、feedback_rules 五张表）+ 旧库列迁移
   models.py         数据访问函数（CRUD，支持传入 db_path 便于测试用临时库）
 
-ui/                 Streamlit 展示层——theme.py(色板+样式注入)/cards.py(问题卡与指标，三个页面共用)/actions.py(共用副作用)/tasks.py(署名+任务选择屏)/page_standard.py/page_compare.py/page_history.py/page_feedback.py，详见 ui/CLAUDE.md
+ui/                 Streamlit 展示层——i18n.py(界面中英切换，默认英文)/theme.py(色板+样式注入)/cards.py(问题卡与指标，三个页面共用)/actions.py(共用副作用)/tasks.py(署名+任务选择屏)/page_standard.py/page_compare.py/page_history.py/page_feedback.py，详见 ui/CLAUDE.md
 
 tests/              按 core/ 模块命名的测试文件（test_parser.py、test_chunker.py、test_classifier.py…）；
-                    test_app_tasks.py 单独覆盖任务闸门（其余 AppTest 冒烟统一预置 session_state["task_id"] 跳过闸门）
+                    test_app_tasks.py 单独覆盖任务闸门（其余 AppTest 冒烟统一预置 session_state["task_id"] 跳过闸门）；
+                    conftest.py 把界面默认语言固定成中文（冒烟测试按中文标签找控件），英文路径见 test_ui_i18n.py
 
 tools/              调试与验收脚本，全部无头调用 core/，不启动 Streamlit
   preview_parse.py       手动预览 core/parser/ 解析结果
@@ -47,6 +49,7 @@ prompt/             提示词模板 + 分阶段开发提示词存档（阶段N�
   proofread_system.md    校对系统提示词模板（含占位符，组装时动态注入规则原文与分块重叠标记）
   followup_system.md     追问系统提示词模板（含占位符，组装时注入issue的原文/上下文/分层等字段）
   feedback_rules_system.md 反馈语义总结提示词模板
+  translate_system.md    英文显示译文提示词（JSON数组进、等长数组出，引号内中文原样保留）
 pytest.ini          注册 integration marker，默认 `pytest`/`pytest tests/` 自动跳过耗额度的集成冒烟
 ```
 

@@ -24,6 +24,11 @@ UPLOADS_RETENTION_COUNT = 10
 # 会再读回来（records.result_path 只写不读）。每次导出后同样只保留最近这么多个。
 EXPORTS_RETENTION_COUNT = 10
 
+# ---------- 界面语言配置（ui/i18n.py使用）----------
+# 首次打开时的界面语言，'en'/'zh'；侧边栏可随时切换，切换只在本次会话内有效。
+# 只影响界面文案，校对规则、提示词、LLM输出与库里存的值始终是中文（理由见 ui/i18n.py）。
+UI_DEFAULT_LANG = "en"
+
 # ---------- 任务常量 ----------
 # 任务是校对记录的顶层容器（一个任务=一件持续的校对工作，如"期刊A"，下面挂多轮
 # 校对记录）。状态只驱动两件事：任务列表默认只列激活的、列表里可按状态筛选；不做
@@ -90,7 +95,7 @@ LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://dashscope.aliyuncs.com/co
 # 实际使用的密钥环境变量是 DASHSCOPE_API_KEY（阿里云DashScope标准命名），这个没有默认值，必须设置。
 LLM_API_KEY = os.environ.get("DASHSCOPE_API_KEY", "")
 
-LLM_MODEL = os.environ.get("LLM_MODEL", "deepseek-v4-flash-0731")
+LLM_MODEL = os.environ.get("LLM_MODEL", "deepseek-v4.1-flash")
 # 不设默认值：留空(None)时 chat_completion 固定用 LLM_TIMEOUT_FIXED_SECONDS；一旦设置该
 # 环境变量，视为显式指定超时，覆盖固定值。
 LLM_TIMEOUT = int(os.environ["LLM_TIMEOUT"]) if os.environ.get("LLM_TIMEOUT") else None
@@ -390,3 +395,8 @@ FEEDBACK_REJECTION_THRESHOLD = 3
 # 人名/职务/历史事实的修改建议禁止确定性结论，必须保留人工复核机会"的延伸，见
 # core/feedback_rules.py::regenerate_rejection_rules。
 FEEDBACK_EXEMPT_ISSUE_TYPES = ("常识与事实性错误",)
+
+# ---------- 英文显示译文配置（core/translation.py使用）----------
+# 补译反馈规则/拒绝记录时每次LLM调用最多带多少段文本。一次带太多，输出越长越容易超时、
+# 越容易对不上条数（对不上整批作废）；每批成功即落库，分批也让中途失败不白费前面的。
+TRANSLATION_BATCH_SIZE = 30

@@ -77,7 +77,9 @@ CREATE TABLE IF NOT EXISTS feedback (
     suggestion TEXT,
     reason TEXT,
     source_issue_id INTEGER,
-    source_record_id INTEGER
+    source_record_id INTEGER,
+    suggestion_en TEXT,
+    reason_en TEXT
 )
 """
 
@@ -86,7 +88,8 @@ CREATE TABLE IF NOT EXISTS feedback_rules (
     rule_id INTEGER PRIMARY KEY AUTOINCREMENT,
     rule_text TEXT NOT NULL,
     matched_feedback_ids TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    rule_text_en TEXT
 )
 """
 
@@ -186,6 +189,26 @@ def _migrate_add_task_and_author_columns(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+# 英文界面显示用的译文缓存列（core/translation.py 写入），中文原列仍是唯一真值。
+_TRANSLATION_COLUMNS = (
+    ("feedback", "suggestion_en"),
+    ("feedback", "reason_en"),
+    ("feedback_rules", "rule_text_en"),
+)
+
+
+def _migrate_add_translation_columns(conn: sqlite3.Connection) -> None:
+    """给旧库的 feedback / feedback_rules 表补上英文译文缓存列。
+
+    旧行留 NULL，即"还没翻译"——英文界面打开反馈学习页时由 core/translation.py 补译。
+    """
+    for table, column in _TRANSLATION_COLUMNS:
+        cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    conn.commit()
+
+
 def _migrate_backfill_legacy_task(conn: sqlite3.Connection) -> None:
     """把 task_id still NULL 的历史记录统一归入 config.LEGACY_TASK_NAME 这个任务。
 
@@ -238,5 +261,6 @@ def init_db(db_path=None) -> None:
         _migrate_drop_doc_page_column(conn)
         _migrate_add_task_and_author_columns(conn)
         _migrate_backfill_legacy_task(conn)
+        _migrate_add_translation_columns(conn)
     finally:
         conn.close()

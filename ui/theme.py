@@ -9,6 +9,7 @@ from __future__ import annotations
 import streamlit as st
 
 import config
+from ui.i18n import t
 
 LAYER_SLUG = {
     config.LAYER_CONFIRMED: "confirmed",
@@ -75,8 +76,8 @@ def inject_sidebar_brand() -> None:
         "<div style='display:flex;align-items:center;gap:10px;padding:4px 0 12px'>"
         "<div style='width:34px;height:34px;border-radius:8px;background:#2C5578;"
         "color:#fff;display:flex;align-items:center;justify-content:center;"
-        "font-weight:700;font-size:1.05rem'>校</div>"
-        "<div style='font-size:1.15rem;font-weight:700;color:#1A1A1A'>校对助手</div>"
+        f"font-weight:700;font-size:1.05rem'>{t('校')}</div>"
+        f"<div style='font-size:1.15rem;font-weight:700;color:#1A1A1A'>{t('校对助手')}</div>"
         "</div>",
         unsafe_allow_html=True,
     )

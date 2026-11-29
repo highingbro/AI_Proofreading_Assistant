@@ -16,15 +16,24 @@ import config
 from core import feedback, followup, workflow
 from core.llm_client import LLMCallError
 from ui import theme
+from ui.i18n import current_lang, label, location, t
 
 logger = logging.getLogger(__name__)
+
+# 追问区"Explain in English"按钮发送的固定问题，走同一条追问流程（问答照常落库）。
+# 追问提示词没有限定回答语言，LLM 跟随提问语言作答，所以问题本身用英文写；要求原样保留
+# 被引用的中文——错别字/标点类问题翻成英文就看不出改了什么（如 "....." 改 "……"）。
+_EXPLAIN_IN_ENGLISH_QUESTION = (
+    "Explain this issue in English: what is wrong, and why should it be changed? "
+    "Keep any quoted Chinese text as is."
+)
 
 
 def render_doc_subtitle(doc_name: str | None, mode: str | None) -> None:
     """在 st.header 之下渲染"文档名 · 模式"副标题（目标设计里页面标题下那行灰字）。
     doc_name 缺失时只显示模式，两者都缺时不渲染。
     """
-    parts = [p for p in (doc_name, f"{mode}模式" if mode else None) if p]
+    parts = [p for p in (doc_name, t("{mode}模式", mode=label(mode)) if mode else None) if p]
     if parts:
         st.caption(" · ".join(parts))
 
@@ -48,29 +57,41 @@ def render_stats(stats: dict, warnings: list):
     # 下面默认折叠的提示框才发现，必须在结果为0时主动提醒来看警告。
     if total_issues == 0 and warnings:
         st.error(
-            f"本次结果为0条问题，但同时有{len(warnings)}条处理失败/异常提示——"
-            "这很可能不是「文档没有问题」，而是部分或全部内容没有被真正校对到，"
-            "请务必查看下方「提示信息」再下结论。"
+            t(
+                "本次结果为0条问题，但同时有{n}条处理失败/异常提示——这很可能不是「文档没有问题」，"
+                "而是部分或全部内容没有被真正校对到，请务必查看下方「提示信息」再下结论。",
+                n=len(warnings),
+            )
         )
 
     # 先给一句自然语言总结（"助手会总结，工具只会统计"），再列指标数字。
     st.markdown(
-        f"本次共发现 **{total_issues}** 处："
-        f"{config.LAYER_CONFIRMED} {confirmed}、{config.LAYER_DOUBTFUL} {doubtful}、"
-        f"{config.LAYER_QUOTATION} {quotation}、{config.LAYER_OPTIONAL} {optional}"
-        f"（其中高优先级 {high}）。"
+        t(
+            "本次共发现 **{total}** 处：{confirmed_label} {confirmed}、{doubtful_label} {doubtful}、"
+            "{quotation_label} {quotation}、{optional_label} {optional}（其中高优先级 {high}）。",
+            total=total_issues,
+            confirmed_label=label(config.LAYER_CONFIRMED),
+            confirmed=confirmed,
+            doubtful_label=label(config.LAYER_DOUBTFUL),
+            doubtful=doubtful,
+            quotation_label=label(config.LAYER_QUOTATION),
+            quotation=quotation,
+            optional_label=label(config.LAYER_OPTIONAL),
+            optional=optional,
+            high=high,
+        )
     )
 
     # 六个指标用同一个HTML flex行渲染，保证标签/数字在各列之间基线对齐（之前 st.metric
     # 和手写markdown混用导致高低不齐）；四个层级数字用 theme.LAYER_COLOR 语义色，
     # 总数/高优先级用中性深色。
     cells = (
-        ("总问题数", total_issues, "#1A1A1A"),
-        (config.LAYER_CONFIRMED, confirmed, theme.LAYER_COLOR[config.LAYER_CONFIRMED]),
-        (config.LAYER_DOUBTFUL, doubtful, theme.LAYER_COLOR[config.LAYER_DOUBTFUL]),
-        (config.LAYER_QUOTATION, quotation, theme.LAYER_COLOR[config.LAYER_QUOTATION]),
-        (config.LAYER_OPTIONAL, optional, theme.LAYER_COLOR[config.LAYER_OPTIONAL]),
-        ("高优先级", high, "#1A1A1A"),
+        (t("总问题数"), total_issues, "#1A1A1A"),
+        (label(config.LAYER_CONFIRMED), confirmed, theme.LAYER_COLOR[config.LAYER_CONFIRMED]),
+        (label(config.LAYER_DOUBTFUL), doubtful, theme.LAYER_COLOR[config.LAYER_DOUBTFUL]),
+        (label(config.LAYER_QUOTATION), quotation, theme.LAYER_COLOR[config.LAYER_QUOTATION]),
+        (label(config.LAYER_OPTIONAL), optional, theme.LAYER_COLOR[config.LAYER_OPTIONAL]),
+        (t("高优先级"), high, "#1A1A1A"),
     )
     cells_html = "".join(
         "<div style='flex:1;min-width:90px'>"
@@ -85,9 +106,20 @@ def render_stats(stats: dict, warnings: list):
     )
 
     if warnings:
-        with st.expander(f"提示信息（{len(warnings)}条）", expanded=(total_issues == 0)):
+        with st.expander(t("提示信息（{n}条）", n=len(warnings)), expanded=(total_issues == 0)):
             for w in warnings:
                 st.warning(w)
+
+
+def _submit_followup(issue_id, question: str) -> None:
+    try:
+        with st.spinner(t("正在思考…")):
+            followup.answer_followup(issue_id, question)
+    except LLMCallError as exc:
+        logger.error("追问失败: %s", exc)
+        st.error(t("追问失败：{error}", error=exc))
+    else:
+        st.rerun()
 
 
 def _render_issue_card(issue, issue_id, record_id):
@@ -108,12 +140,13 @@ def _render_issue_card(issue, issue_id, record_id):
     # 标题：层级名+定位用层级色，优先级用灰色；终态再追加一个绿/红状态标签。
     header = (
         f"<span style='color:{layer_color};font-weight:600'>"
-        f"{html.escape(issue.layer)} · {html.escape(issue.page_location or '未定位')}</span>"
-        f"<span style='color:#999;font-weight:400'> · {html.escape(issue.priority)}</span>"
+        f"{html.escape(label(issue.layer))} · "
+        f"{html.escape(location(issue.page_location) or t('未定位'))}</span>"
+        f"<span style='color:#999;font-weight:400'> · {html.escape(label(issue.priority))}</span>"
     )
     if status in theme.STATUS_COLOR:
         header += (
-            f"<span style='color:{theme.STATUS_COLOR[status]};font-weight:600'> · {status}</span>"
+            f"<span style='color:{theme.STATUS_COLOR[status]};font-weight:600'> · {label(status)}</span>"
         )
 
     with st.container(border=True, key=card_key, gap="xxsmall"):
@@ -130,10 +163,10 @@ def _render_issue_card(issue, issue_id, record_id):
         # 看着像糊在一起，所以在建议块自己身上单独补一个 margin-bottom，不改动其他地方
         # 的间距（不拉高header-content、按钮行-追问expander之间已经压紧的空隙）。
         st.markdown(
-            f"<div style='margin-top:1px'><span style='color:#999;font-size:0.78rem'>原文</span>"
+            f"<div style='margin-top:1px'><span style='color:#999;font-size:0.78rem'>{t('原文')}</span>"
             f"<div style='color:#1A1A1A'>{html.escape(issue.original_text)}</div></div>"
             f"<div style='margin-top:3px;margin-bottom:10px'>"
-            f"<span style='color:#999;font-size:0.78rem'>建议</span>"
+            f"<span style='color:#999;font-size:0.78rem'>{t('建议')}</span>"
             f"<div style='color:#1A1A1A;font-size:0.9rem;line-height:1.4;min-height:2.8em'>"
             f"{html.escape(issue.suggestion)}</div></div>",
             unsafe_allow_html=True,
@@ -142,7 +175,7 @@ def _render_issue_card(issue, issue_id, record_id):
         # 存疑类/引文类的判断依赖置信度/引用识别，需要人工复核依据；错误类/风格类判断
         # 相对直接，不展示这个expander以免信息过载（见 theme.LAYERS_WITH_NOTES 定义处说明）。
         if issue.layer in theme.LAYERS_WITH_NOTES:
-            with st.expander("归层依据"):
+            with st.expander(t("归层依据")):
                 st.caption("；".join(issue.layer_notes))
 
         def _save_note():
@@ -153,13 +186,15 @@ def _render_issue_card(issue, issue_id, record_id):
         # 里的 padding 收紧。label_visibility="collapsed" 省掉的"批注"文字标签行用占位符
         # 补上，紧挨着按钮不影响辨识。
         if status == "待处理":
-            col_accept, col_reject, col_note = st.columns([1, 1, 4])
-            if col_accept.button("采纳", key=f"accept_{issue_id}"):
+            # 按钮列按英文标签留宽：[1,1,4] 下 "Accept"/"Reject" 在 1400px 宽的窗口里会被
+            # 折成两行，中文标签短、不受影响。
+            col_accept, col_reject, col_note = st.columns([1.5, 1.5, 3])
+            if col_accept.button(t("采纳"), key=f"accept_{issue_id}"):
                 workflow.set_issue_status(issue_id, "已采纳", record_id=record_id)
                 status_info["status"] = "已采纳"
                 st.rerun()
 
-            if col_reject.button("拒绝", key=f"reject_{issue_id}"):
+            if col_reject.button(t("拒绝"), key=f"reject_{issue_id}"):
                 workflow.set_issue_status(issue_id, "已拒绝", record_id=record_id)
                 feedback.record_rejection(issue, issue_id, record_id)
                 # 只快速记录这条拒绝，不在这里同步跑规则总结——那是一次几秒的LLM调用，
@@ -173,20 +208,20 @@ def _render_issue_card(issue, issue_id, record_id):
             # 撤销直接把状态改回待处理，复用通用的 set_issue_status，不新增函数。撤销
             # "已拒绝"不撤销已写入的 feedback 表记录——反馈学习是独立的历史留痕。
             col_undo, col_note = st.columns([1, 5])
-            if col_undo.button("撤销", key=f"undo_{issue_id}"):
+            if col_undo.button(t("撤销"), key=f"undo_{issue_id}"):
                 workflow.set_issue_status(issue_id, "待处理", record_id=record_id)
                 status_info["status"] = "待处理"
                 st.rerun()
 
         col_note.text_input(
-            "批注",
+            t("批注"),
             key=f"note_{issue_id}",
             on_change=_save_note,
-            placeholder="批注（可选）",
+            placeholder=t("批注（可选）"),
             label_visibility="collapsed",
         )
 
-        with st.expander("追问"):
+        with st.expander(t("追问")):
             for turn in followup.get_followup_history(issue_id):
                 with st.chat_message("user"):
                     st.write(turn["question"])
@@ -194,18 +229,20 @@ def _render_issue_card(issue, issue_id, record_id):
                     st.write(turn["answer"])
 
             question = st.text_input(
-                "输入追问", key=f"followup_input_{issue_id}", label_visibility="collapsed"
+                t("输入追问"), key=f"followup_input_{issue_id}", label_visibility="collapsed"
             )
-            if st.button("发送", key=f"followup_submit_{issue_id}"):
-                if question.strip():
-                    try:
-                        with st.spinner("正在思考…"):
-                            followup.answer_followup(issue_id, question)
-                    except LLMCallError as exc:
-                        logger.error("追问失败: %s", exc)
-                        st.error(f"追问失败：{exc}")
-                    else:
-                        st.rerun()
+            # "Explain in English"只在英文界面出现：中文界面的使用者是编辑本人，用不到英文
+            # 解释，多一个按钮只是干扰。按钮文字因此不过 t()，没有中文版。
+            if current_lang() == "en":
+                send_area, explain_area = st.columns([1, 2])
+            else:
+                send_area, explain_area = st.container(), None
+            if send_area.button(t("发送"), key=f"followup_submit_{issue_id}") and question.strip():
+                _submit_followup(issue_id, question)
+            if explain_area is not None and explain_area.button(
+                "Explain in English", key=f"followup_explain_{issue_id}"
+            ):
+                _submit_followup(issue_id, _EXPLAIN_IN_ENGLISH_QUESTION)
 
 
 def render_issue_cards(items, record_id, n_cols: int = 2) -> None:
@@ -239,5 +276,5 @@ def row_to_issue_view(row: dict):
         original_text=row["original_text"],
         suggestion=row["suggestion"],
         layer=row["layer"],
-        layer_notes=["（该字段仅在标准校对当次运行时于内存中可用，未持久化，此处无法展示）"],
+        layer_notes=[t("（该字段仅在标准校对当次运行时于内存中可用，未持久化，此处无法展示）")],
     )

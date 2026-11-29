@@ -1,8 +1,9 @@
 # ui/ 关键点
 
 Streamlit 展示层。`app.py` 只剩入口脚本本身（`set_page_config` → 品牌/样式注入 →
-`init_db` → 署名 → 任务闸门 → 侧边栏 → 路由），所有渲染逻辑在这个包里。
+`init_db` → 语言开关 → 署名 → 任务闸门 → 侧边栏 → 路由），所有渲染逻辑在这个包里。
 
+- `i18n.py` —— 界面文案中英切换（`t`/`label`/`label_func`/`lang_key`/`remembered_choice`/`location` + 侧边栏语言开关），见下方"界面语言切换要点"。
 - `theme.py` —— 四层语义色板 + 两个页面级一次性注入函数（品牌标识、卡片色条CSS）。
 - `cards.py` —— 问题卡与统计指标，标准校对/历史记录/原稿比对三处共用同一份。
 - `actions.py` —— 非渲染的共用副作用：上传文件落盘管理、导出后触发规则重算。
@@ -10,7 +11,48 @@ Streamlit 展示层。`app.py` 只剩入口脚本本身（`set_page_config` → 
 - `page_standard.py` / `page_compare.py` / `page_history.py` / `page_feedback.py` ——
   四个功能页，彼此不互相引用。
 
-依赖严格单向：`theme ← cards ← page_*`，`actions ← page_standard/page_compare`。
+依赖严格单向：`i18n ← theme ← cards ← page_*`，`actions ← page_standard/page_compare`。
+
+## 界面语言切换要点
+
+默认英文（`config.UI_DEFAULT_LANG`），侧边栏顶部的 `Language / 语言` 开关在本次会话内切换。
+只翻译界面，不翻译数据和 LLM 产出——边界与理由见 `ui/i18n.py` 模块 docstring。写新界面
+代码时的几条规矩：
+
+- **界面文案一律写成 `t("中文原文")`**，再到 `i18n._EN` 里补译文；带变量的用占位符
+  `t("已导出：{path}", path=...)`，不要先拼 f-string 再翻译（拼完的串查不到表）。
+  `tests/test_ui_i18n.py` 会扫出缺译文或占位符不一致的 `t("...")`。
+- **数据值（层级、优先级、状态、模式、记录类型）用 `label()` 显示，存储和比较仍用中文原值。**
+  单选/下拉的选项值保持中文常量，`format_func=label_func()` 只换显示——不要直接传
+  `format_func=label`：AppTest 会在测试线程里重新调用登记的 format_func，那里读不到会话
+  语言，切语言后的下一次交互就会对不上选项；`label_func()` 在渲染当下把语言定死，浏览器里
+  行为一样。选项里混有用户数据（如署名下拉里的真实人名）时，只翻自己的那个固定选项。
+- **切语言后要保持选择的控件必须带 key**（上传框、记录选择等）：Streamlit 1.60 下带 key
+  的控件换标签仍保留状态，不带 key 的会被当成新控件重置。
+- **但选项显示文字随语言变化的单选/下拉，key 必须带语言**：`key=lang_key("...")`。浏览器
+  回传的是显示文字，固定 key 的话切语言后旧语言文字在新选项里查不到，Streamlit 会把这串
+  文字原样当返回值——任务状态下拉曾因此把 "Active" 写进库，任务从默认筛选里消失。要跨语言
+  保持选中项的（导航、校对模式）改用 `remembered_choice()`，它另存一份语言无关的选项值。
+  这一层 AppTest 测不出来（它回传的不是浏览器那份显示文字），改这类控件要在真实浏览器里
+  来回切两次语言验证；测试里按 `lang_key(key, "zh")` 取控件。
+- 语言开关必须在任务闸门的 `st.stop()` 之前渲染，`LANG_KEY` 在 `tasks._KEEP_ON_TASK_SWITCH`
+  里——否则进出任务选择屏时语言会被清回默认值。
+- 页码位置（"第3页左栏"）由 `core/parser`/`core/comparer` 生成，展示时过 `location()`；
+  问题卡里的原文/建议/归层依据、`core/` 生成的提示信息不翻译。
+- **Excel 导出跟随界面语言**：`core/exporter.py` 不认识界面语言，三个页面的导出按钮把
+  `label=label_func(), location=location` 传进去，换表头、工作表名、文件名和问题类型/
+  优先级/分层/状态/位置；原文、建议、批注原样导出。导出用到的固定文案（表头等）也要在
+  `_EN` 里有译文——它们不是 `t("...")` 字面量，扫描测试管不到，靠
+  `tests/test_exporter.py::test_export_in_english_translates_frame_but_keeps_content` 兜住。
+- **问题类型走 `label()` 查表**：十个检查维度与原稿比对的三种差异在 `_EN` 里（
+  `test_every_issue_type_dimension_has_english_label` 直接从 `prompt/proofread_rules.md`
+  读维度名，规则改名会让它变红）；LLM 自拟的类型名查不到就显示中文。
+- **反馈学习页的规则、建议、AI 说明是 LLM 现写的自由文本，查表翻不了**：英文界面打开该页时
+  `page_feedback._ensure_english()` 调 `core/translation.py` 把还没有英文的部分合成一次
+  （按 `config.TRANSLATION_BATCH_SIZE` 分批）LLM 调用补译，缓存进 `*_en` 列，之后直接读缓存。
+  失败回退显示中文，本次会话不再重试（否则每次 rerun 都要等一次超时）。原文不翻。
+- UI 冒烟测试按中文标签定位控件，`tests/conftest.py` 把默认语言固定成中文；英文默认值、
+  切换后状态保留由 `tests/test_ui_i18n.py` 覆盖。
 
 **本包内任何模块都不许在 import 时执行 `st.*`**，只定义函数和常量——`st.set_page_config`
 必须是整个应用的第一个 Streamlit 调用，它在 `app.py` 里。各模块自建
@@ -150,6 +192,12 @@ st.file_uploader 在页面切走再切回来后，浏览器出于安全限制无
 st.chat_message 渲染，新问题用 text_input+按钮提交，answer_followup 抛出
 的 LLMCallError 用 st.error 兜住）。追问历史全程从数据库现读，不进
 session_state，和导出模块"数据一律从库读"是同一个原则。
+
+英文界面下"发送"旁多一个 **Explain in English** 预设按钮：点击即发出固定的英文问题
+（`cards._EXPLAIN_IN_ENGLISH_QUESTION`），走同一条 `answer_followup` 流程、问答照常落库。
+不另做翻译功能：错别字/标点类问题直译成英文看不出改了什么（"....." 改 "……" 译出来两边一样），
+需要的是 LLM 带上下文的解释，而追问本来就带原文上下文。中文界面不显示这个按钮（使用者是编辑
+本人，用不到）。
 
 ## 导出Excel按钮要点
 

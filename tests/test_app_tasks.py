@@ -20,6 +20,7 @@ from core.classifier import ClassifiedIssue, ClassifiedResult
 from core.parser import ParsedDocument
 from db import database
 from db.models import create_record, create_task, get_records, get_tasks, update_task_status
+from ui.i18n import lang_key
 
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app.py")
 
@@ -176,7 +177,7 @@ def test_task_list_hides_resolved_tasks_unless_checkbox_ticked(monkeypatch, db_p
     at = _app(monkeypatch, db_path)
     at.run()
 
-    next(s for s in at.selectbox if s.key == f"task_status_{resolved_id}").set_value(
+    next(s for s in at.selectbox if s.key == lang_key(f"task_status_{resolved_id}", "zh")).set_value(
         config.TASK_STATUS_RESOLVED
     ).run()
 
@@ -200,7 +201,7 @@ def test_closing_a_task_hides_it_from_frontend_permanently(monkeypatch, db_path)
     at = _app(monkeypatch, db_path)
     at.run()
 
-    next(s for s in at.selectbox if s.key == f"task_status_{closed_id}").set_value(
+    next(s for s in at.selectbox if s.key == lang_key(f"task_status_{closed_id}", "zh")).set_value(
         config.TASK_STATUS_CLOSED
     ).run()
 
@@ -218,7 +219,7 @@ def test_switching_task_returns_to_gate_but_keeps_author(monkeypatch, db_path):
     at = _app(monkeypatch, db_path)
     at.session_state["task_id"] = task_id
     at.run()
-    next(s for s in at.selectbox if s.key == "author_select").set_value("张三").run()
+    next(s for s in at.selectbox if s.key == lang_key("author_select", "zh")).set_value("张三").run()
     assert _has_nav(at)
 
     at.session_state["classified_result"] = "上一个任务留下的结果"
@@ -261,7 +262,7 @@ def test_moving_a_record_to_another_task(monkeypatch, db_path):
     at.run()
     next(r for r in at.radio if r.label == "功能入口").set_value("历史记录").run()
 
-    next(s for s in at.selectbox if s.key == f"move_target_{record_id}").set_value(
+    next(s for s in at.selectbox if s.key == lang_key(f"move_target_{record_id}", "zh")).set_value(
         f"期刊B（{config.TASK_STATUS_ACTIVE}）"
     ).run()
     next(b for b in at.button if b.key == f"move_record_{record_id}").click().run()
@@ -287,7 +288,7 @@ def test_move_record_dropdown_excludes_closed_tasks(monkeypatch, db_path):
 
     # 除了当前所在的task_a，唯一另一个任务task_closed已关闭——"移动到"没有别的地方可去，
     # _render_move_record_to_task 在 others 为空时压根不渲染这个expander/selectbox。
-    assert not any(s.key == f"move_target_{record_id}" for s in at.selectbox)
+    assert not any(s.key == lang_key(f"move_target_{record_id}", "zh") for s in at.selectbox)
 
 
 def test_proofread_persists_current_task_and_author(monkeypatch, db_path):

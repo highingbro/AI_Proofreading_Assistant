@@ -467,3 +467,26 @@ def get_feedback_rules(db_path=None) -> list[dict]:
         return result
     finally:
         conn.close()
+
+
+# 译文列 → 所在表的主键列。列名要拼进 SQL，只认这几个，不接受任意字符串。
+_TRANSLATION_TARGETS = {
+    "suggestion_en": ("feedback", "feedback_id"),
+    "reason_en": ("feedback", "feedback_id"),
+    "rule_text_en": ("feedback_rules", "rule_id"),
+}
+
+
+def set_translations(items: list[tuple[str, int, str]], db_path=None) -> None:
+    """批量写入英文译文缓存（core/translation.py 调用），items 每项是 (译文列, 行id, 译文)。
+
+    行已不在（补译途中规则被重新生成、反馈被撤销）时 UPDATE 不命中，自然跳过。
+    """
+    conn = get_connection(db_path)
+    try:
+        for column, row_id, text in items:
+            table, key = _TRANSLATION_TARGETS[column]
+            conn.execute(f"UPDATE {table} SET {column} = ? WHERE {key} = ?", (text, row_id))
+        conn.commit()
+    finally:
+        conn.close()

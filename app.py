@@ -12,7 +12,8 @@ import streamlit as st
 import config
 from db.database import init_db
 from db.models import get_task
-from ui import page_compare, page_feedback, page_history, page_standard, tasks, theme
+from ui import i18n, page_compare, page_feedback, page_history, page_standard, tasks, theme
+from ui.i18n import label, t
 
 # 配置的是 root logger，ui/ 各模块自建的子 logger 一并落到同一个文件。
 logging.basicConfig(
@@ -22,13 +23,15 @@ logging.basicConfig(
     encoding="utf-8",
 )
 
-st.set_page_config(page_title="出版校对AI助手", layout="wide")
+st.set_page_config(page_title=t("出版校对AI助手"), layout="wide")
 
 theme.inject_sidebar_brand()
 theme.inject_card_styles()
 
 init_db()
 
+# 必须在任务闸门的 st.stop() 之前，理由见 ui/i18n.py::render_language_switch。
+i18n.render_language_switch()
 
 tasks.render_author_picker()
 
@@ -42,13 +45,18 @@ if current_task is None:
     tasks.render_task_selection()
     st.stop()
 
-st.sidebar.markdown(f"**当前任务**　{current_task['name']}")
-st.sidebar.caption(f"状态：{current_task['status']}")
-if st.sidebar.button("切换任务"):
+st.sidebar.markdown(t("**当前任务**　{name}", name=current_task["name"]))
+st.sidebar.caption(t("状态：{status}", status=label(current_task["status"])))
+if st.sidebar.button(t("切换任务")):
     tasks.switch_task()
 
 st.sidebar.divider()
-page = st.sidebar.radio("功能入口", ("标准校对", "原稿比对", "历史记录", "反馈学习"))
+page = i18n.remembered_choice(
+    st.sidebar.radio,
+    t("功能入口"),
+    ("标准校对", "原稿比对", "历史记录", "反馈学习"),
+    key="nav_page",
+)
 
 
 if page == "标准校对":

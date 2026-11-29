@@ -470,5 +470,6 @@ def test_app_comparison_export_does_not_trigger_rule_regeneration(db_path, tmp_p
         next(b for b in at.button if b.key == f"compare_export_{record_id}").click().run()
 
         assert not at.exception
-        mock_export.assert_called_once_with(record_id)
+        mock_export.assert_called_once()
+        assert mock_export.call_args.args == (record_id,)
         mock_regenerate.assert_not_called()
